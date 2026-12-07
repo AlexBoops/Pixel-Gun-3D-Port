@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en-us">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+    <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=no" />
+    <title>Pixel Gun 3D</title>
+    <style>
+      html, body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        background: #000;
+        overflow: hidden;
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        color: #fff;
+      }
+      #unity-canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+        background: #000;
+      }
+      #loading-overlay {
+        position: fixed;
+        inset: 0;
+        background: #000;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        z-index: 10;
+      }
+      #bar-bg {
+        width: 340px;
+        max-width: 82vw;
+        height: 8px;
+        background: #27272a;
+        border-radius: 999px;
+        overflow: hidden;
+        margin-top: 12px;
+      }
+      #bar-fill {
+        width: 0%;
+        height: 100%;
+        background: #facc15;
+        transition: width 0.12s ease;
+      }
+      #sub-text {
+        margin-top: 8px;
+        font-size: 12px;
+        color: #a1a1aa;
+        font-variant-numeric: tabular-nums;
+      }
+    </style>
+    <script>
+      (function () {
+        const DATA_PATH = "Build/WebGL.data.unityweb";
+        const DATA_PARTS = 24;
+        const ESTIMATED_BYTES = (23 * 19 + 12.6) * 1048576;
+
+        let cachedBlobUrl = null;
+        let inflightPromise = null;
+
+        async function assembleDataBundle(onProgress) {
+          if (cachedBlobUrl) return cachedBlobUrl;
+          if (inflightPromise) return inflightPromise;
+
+          inflightPromise = (async () => {
+            let loadedBytes = 0;
+            const partIndices = Array.from({ length: DATA_PARTS }, (_, i) => i + 1);
+
+            const buffers = await Promise.all(
+              partIndices.map(async (idx) => {
+                const res = await fetch(`${DATA_PATH}.part${idx}`);
+                if (!res.ok) throw new Error(`HTTP ${res.status} for ${DATA_PATH}.part${idx}`);
+                const reader = res.body.getReader();
+                const chunks = [];
+                let total = 0;
+                for (;;) {
+                  const { done, value } = await reader.read();
+                  if (done) break;
+                  chunks.push(value);
+                  total += value.byteLength;
+                  loadedBytes += value.byteLength;
+                  if (onProgress) onProgress(loadedBytes, ESTIMATED_BYTES);
+                }
+                const mergedPart = new Uint8Array(total);
+                let offset = 0;
+                for (const c of chunks) {
+                  mergedPart.set(c, offset);
+                  offset += c.byteLength;
+                }
+                return mergedPart.buffer;
+              })
+            );
+
+            cachedBlobUrl = URL.createObjectURL(new Blob(buffers, { type: "application/octet-stream" }));
+            return cachedBlobUrl;
+          })().finally(() => {
+            inflightPromise = null;
+          });
+
+          return inflightPromise;
+        }
+
+        // Unity 2021's loader downloads with fetch(), so serve the data file from the assembled parts.
+        const origFetch = window.fetch.bind(window);
+        window.fetch = function (input, init) {
+          const url = typeof input === "string" ? input : (input && input.url) || "";
+          if (!url.includes(DATA_PATH) || url.includes(".part")) return origFetch(input, init);
+          const statusText = document.getElementById("status-text");
+          const subText = document.getElementById("sub-text");
+          const barFill = document.getElementById("bar-fill");
+          return assembleDataBundle((loaded, total) => {
+            const pct = Math.min(90, Math.round((loaded / total) * 90));
+            if (barFill) barFill.style.width = pct + "%";
+            if (statusText) statusText.textContent = `Loading Pixel Gun 3D… ${pct}%`;
+            if (subText) subText.textContent = `${(loaded / 1048576).toFixed(1)} MB / 449.6 MB (24 chunks)`;
+          }).then((blobUrl) => {
+            if (subText) subText.textContent = "Decompressing & starting Unity WebGL…";
+            return origFetch(blobUrl);
+          });
+        };
+
+        const origOpen = XMLHttpRequest.prototype.open;
+        const origSend = XMLHttpRequest.prototype.send;
+
+        XMLHttpRequest.prototype.open = function (method, url, asyncFlag, ...rest) {
+          this._pgMethod = (method || "GET").toUpperCase();
+          this._pgAsync = asyncFlag !== false;
+          this._pgIsData = String(url).includes(DATA_PATH);
+          if (this._pgIsData) return;
+          return origOpen.call(this, method, url, asyncFlag, ...rest);
+        };
+
+        XMLHttpRequest.prototype.send = function (body) {
+          if (this._pgIsData && this._pgAsync) {
+            const xhr = this;
+            const statusText = document.getElementById("status-text");
+            const subText = document.getElementById("sub-text");
+            const barFill = document.getElementById("bar-fill");
+
+            assembleDataBundle((loaded, total) => {
+              const pct = Math.min(90, Math.round((loaded / total) * 90));
+              if (barFill) barFill.style.width = pct + "%";
+              if (statusText) statusText.textContent = `Loading Pixel Gun 3D… ${pct}%`;
+              if (subText) subText.textContent = `${(loaded / 1048576).toFixed(1)} MB / 449.6 MB (24 chunks)`;
+
+              const ev = new ProgressEvent("progress", {
+                lengthComputable: true,
+                loaded,
+                total
+              });
+              if (typeof xhr.onprogress === "function") xhr.onprogress(ev);
+              xhr.dispatchEvent(ev);
+            })
+              .then((blobUrl) => {
+                if (subText) subText.textContent = "Decompressing & starting Unity WebGL…";
+                origOpen.call(xhr, xhr._pgMethod, blobUrl, true);
+                origSend.call(xhr, body);
+              })
+              .catch((err) => {
+                if (statusText) statusText.textContent = "Failed to load game data";
+                if (subText) subText.textContent = err.message;
+              });
+            return;
+          }
+          return origSend.call(this, body);
+        };
+      })();
+    </script>
+  </head>
+  <body>
+    <canvas id="unity-canvas" tabindex="-1"></canvas>
+    <div id="loading-overlay">
+      <div id="status-text">Loading Pixel Gun 3D… 0%</div>
+      <div id="bar-bg"><div id="bar-fill"></div></div>
+      <div id="sub-text">Downloading 24 data chunks…</div>
+    </div>
+    <script src="Build/WebGL.loader.js"></script>
+    <script>
+      const canvas = document.querySelector("#unity-canvas");
+      const overlay = document.querySelector("#loading-overlay");
+      const statusText = document.querySelector("#status-text");
+      const barFill = document.querySelector("#bar-fill");
+
+      createUnityInstance(
+        canvas,
+        {
+          dataUrl: "Build/WebGL.data.unityweb",
+          frameworkUrl: "Build/WebGL.framework.js.unityweb",
+          codeUrl: "Build/WebGL.wasm.unityweb",
+          streamingAssetsUrl: "StreamingAssets",
+          companyName: "RiliSoft",
+          productName: "Pixel Gun 3D",
+          productVersion: "11.0.0"
+        },
+        (progress) => {
+          const pct = Math.round(progress * 100);
+          if (pct >= 90) {
+            barFill.style.width = pct + "%";
+            statusText.textContent = `Loading Pixel Gun 3D… ${pct}%`;
+          }
+        }
+      ).then((instance) => {
+        window.unityInstance = instance;
+        overlay.style.display = "none";
+        canvas.focus();
+      });
+    </script>
+  </body>
+</html>
