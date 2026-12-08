@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
     <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=no" />
-    <title>Pixel Gun 3D</title>
+    <title>PG3D</title>
     <style>
       html, body {
         width: 100%;
@@ -13,12 +13,15 @@
         padding: 0;
         background: #000;
         overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: center;
         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
         color: #fff;
       }
       #unity-canvas {
-        width: 100%;
-        height: 100%;
+        width: min(100vw, 177.78vh) !important;
+        height: min(100vh, 56.25vw) !important;
         display: block;
         background: #000;
       }
@@ -57,23 +60,75 @@
     <script>
       (function () {
         const DATA_PATH = "Build/WebGL.data.unityweb";
-        const DATA_PARTS = 24;
-        const ESTIMATED_BYTES = (23 * 19 + 12.6) * 1048576;
+        // Build/WebGL.data.parts.json ({ "parts": N, "bytes": total }) is written by RipKit/Build WebGL.
+        // The fallback matches the last hand-split build.
+        const FALLBACK_PARTS = 24;
+        const FALLBACK_BYTES = (23 * 19 + 12.6) * 1048576;
+
+        // Friends/clans backend: talk to pg3d.dawnhighschool.com directly. If it can't be reached (DNS-filtered
+        // school/work networks, tunnel hiccup), switch to this site's Pages Functions proxy, which forwards to the
+        // same server (so the same accounts and data), and stay on it for the rest of the session.
+        const BACKEND_RE = /^https?:\/\/pg3d\.dawnhighschool\.com(?=\/(?:action\.php|getBanList\.php|config\/))/i;
+        const BACKEND_DIRECT = "https://pg3d.dawnhighschool.com";
+        const BACKEND_PROXY = /\.pages\.dev$/i.test(location.hostname) || /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? location.origin : "https://pixel-g3d-port.pages.dev";
+        // The original game's config server still answers but sends no CORS headers, so a browser can't read it.
+        // Only the lucky chest (gift) config goes through this site's /pgs/ proxy: letting every old config through
+        // (news, ads, traffic forwarding, signatures...) crashed the build at 55% loading.
+        const OLD_SERVER_RE = /^https?:\/\/secure\.pixelgunserver\.com\/(?=pixelgun3d-config\/gift\/)/i;
+        let useBackendProxy = false;
+        function switchToBackendProxy(why) {
+          if (!useBackendProxy) {
+            useBackendProxy = true;
+            console.warn("[backend] direct server unreachable (" + why + "), using " + BACKEND_PROXY);
+          }
+        }
+        function isBackendUrl(url) {
+          return typeof url === "string" && BACKEND_RE.test(url);
+        }
+        function rewriteBackendUrl(url) {
+          if (typeof url !== "string") return url;
+          if (OLD_SERVER_RE.test(url)) return url.replace(OLD_SERVER_RE, BACKEND_PROXY + "/pgs/");
+          return useBackendProxy && isBackendUrl(url) ? url.replace(BACKEND_RE, BACKEND_PROXY) : url;
+        }
+        window.rewriteBackendUrl = rewriteBackendUrl;
+        // Startup probe (the game's first backend call comes long after the data download, so this is done by then).
+        (function probeBackend() {
+          const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+          const timer = setTimeout(() => { if (ctl) ctl.abort(); }, 6000);
+          window.fetch(BACKEND_DIRECT + "/health", { cache: "no-store", signal: ctl ? ctl.signal : undefined })
+            .then((r) => r.json())
+            .then((j) => { if (!j || !j.ok) switchToBackendProxy("health not ok"); })
+            .catch((e) => switchToBackendProxy(e && e.name === "AbortError" ? "timeout" : "network error"))
+            .finally(() => clearTimeout(timer));
+        })();
 
         let cachedBlobUrl = null;
         let inflightPromise = null;
+        const origFetch = window.fetch.bind(window);
+
+        async function readManifest() {
+          try {
+            const res = await origFetch("Build/WebGL.data.parts.json", { cache: "no-store" });
+            if (res.ok) {
+              const m = await res.json();
+              if (m && m.parts > 0) return { parts: m.parts | 0, bytes: m.bytes || FALLBACK_BYTES };
+            }
+          } catch (e) {}
+          return { parts: FALLBACK_PARTS, bytes: FALLBACK_BYTES };
+        }
 
         async function assembleDataBundle(onProgress) {
           if (cachedBlobUrl) return cachedBlobUrl;
           if (inflightPromise) return inflightPromise;
 
           inflightPromise = (async () => {
+            const manifest = await readManifest();
             let loadedBytes = 0;
-            const partIndices = Array.from({ length: DATA_PARTS }, (_, i) => i + 1);
+            const partIndices = Array.from({ length: manifest.parts }, (_, i) => i + 1);
 
             const buffers = await Promise.all(
               partIndices.map(async (idx) => {
-                const res = await fetch(`${DATA_PATH}.part${idx}`);
+                const res = await origFetch(`${DATA_PATH}.part${idx}`);
                 if (!res.ok) throw new Error(`HTTP ${res.status} for ${DATA_PATH}.part${idx}`);
                 const reader = res.body.getReader();
                 const chunks = [];
@@ -84,7 +139,7 @@
                   chunks.push(value);
                   total += value.byteLength;
                   loadedBytes += value.byteLength;
-                  if (onProgress) onProgress(loadedBytes, ESTIMATED_BYTES);
+                  if (onProgress) onProgress(loadedBytes, manifest.bytes, manifest.parts);
                 }
                 const mergedPart = new Uint8Array(total);
                 let offset = 0;
@@ -105,63 +160,87 @@
           return inflightPromise;
         }
 
-        // Unity 2021's loader downloads with fetch(), so serve the data file from the assembled parts.
-        const origFetch = window.fetch.bind(window);
-        window.fetch = function (input, init) {
-          const url = typeof input === "string" ? input : (input && input.url) || "";
-          if (!url.includes(DATA_PATH) || url.includes(".part")) return origFetch(input, init);
+        function showProgress(loaded, total, parts) {
           const statusText = document.getElementById("status-text");
           const subText = document.getElementById("sub-text");
           const barFill = document.getElementById("bar-fill");
-          return assembleDataBundle((loaded, total) => {
-            const pct = Math.min(90, Math.round((loaded / total) * 90));
-            if (barFill) barFill.style.width = pct + "%";
-            if (statusText) statusText.textContent = `Loading Pixel Gun 3D… ${pct}%`;
-            if (subText) subText.textContent = `${(loaded / 1048576).toFixed(1)} MB / 449.6 MB (24 chunks)`;
-          }).then((blobUrl) => {
-            if (subText) subText.textContent = "Decompressing & starting Unity WebGL…";
-            return origFetch(blobUrl);
-          });
+          const pct = Math.min(90, Math.round((loaded / total) * 90));
+          if (barFill) barFill.style.width = pct + "%";
+          if (statusText) statusText.textContent = `Loading Pixel Gun 3D… ${pct}%`;
+          if (subText) subText.textContent = `${(loaded / 1048576).toFixed(1)} MB / ${(total / 1048576).toFixed(1)} MB (${parts} chunks)`;
+        }
+
+        function showStarting() {
+          const subText = document.getElementById("sub-text");
+          if (subText) subText.textContent = "Decompressing & starting Unity WebGL…";
+        }
+
+        // Unity 2021's loader downloads with fetch(), so serve the data file from the assembled parts.
+        window.fetch = function (input, init) {
+          let url = typeof input === "string" ? input : (input && input.url) || "";
+          if (url.includes(DATA_PATH) && !url.includes(".part")) {
+            return assembleDataBundle(showProgress).then((blobUrl) => {
+              showStarting();
+              return origFetch(blobUrl);
+            });
+          }
+          if (isBackendUrl(url)) {
+            if (useBackendProxy) {
+              const p = rewriteBackendUrl(url);
+              return origFetch(typeof input === "string" ? p : new Request(p, input), init);
+            }
+            // direct first; on a network failure retry once through the proxy
+            const retryInput = typeof input === "string" ? null : input.clone();
+            return origFetch(input, init).catch((err) => {
+              switchToBackendProxy("fetch failed");
+              const p = rewriteBackendUrl(url);
+              return origFetch(retryInput ? new Request(p, retryInput) : p, init);
+            });
+          }
+          const rewritten = rewriteBackendUrl(url);
+          if (rewritten !== url) {
+            input = typeof input === "string" ? rewritten : new Request(rewritten, input);
+          }
+          return origFetch(input, init);
         };
 
+        // UnityWebRequest / WWW use XMLHttpRequest.
         const origOpen = XMLHttpRequest.prototype.open;
         const origSend = XMLHttpRequest.prototype.send;
 
         XMLHttpRequest.prototype.open = function (method, url, asyncFlag, ...rest) {
+          this._pgBackend = isBackendUrl(String(url)) && !useBackendProxy;
+          if (this._pgBackend) {
+            // direct request failed at the network level: the next calls (the game retries) use the proxy
+            this.addEventListener("error", () => switchToBackendProxy("xhr error"));
+            this.addEventListener("timeout", () => switchToBackendProxy("xhr timeout"));
+          }
+          url = rewriteBackendUrl(String(url));
           this._pgMethod = (method || "GET").toUpperCase();
           this._pgAsync = asyncFlag !== false;
-          this._pgIsData = String(url).includes(DATA_PATH);
+          this._pgIsData = url.includes(DATA_PATH) && !url.includes(".part");
           if (this._pgIsData) return;
+          if (arguments.length < 3) return origOpen.call(this, method, url);
           return origOpen.call(this, method, url, asyncFlag, ...rest);
         };
 
         XMLHttpRequest.prototype.send = function (body) {
           if (this._pgIsData && this._pgAsync) {
             const xhr = this;
-            const statusText = document.getElementById("status-text");
-            const subText = document.getElementById("sub-text");
-            const barFill = document.getElementById("bar-fill");
-
-            assembleDataBundle((loaded, total) => {
-              const pct = Math.min(90, Math.round((loaded / total) * 90));
-              if (barFill) barFill.style.width = pct + "%";
-              if (statusText) statusText.textContent = `Loading Pixel Gun 3D… ${pct}%`;
-              if (subText) subText.textContent = `${(loaded / 1048576).toFixed(1)} MB / 449.6 MB (24 chunks)`;
-
-              const ev = new ProgressEvent("progress", {
-                lengthComputable: true,
-                loaded,
-                total
-              });
+            assembleDataBundle((loaded, total, parts) => {
+              showProgress(loaded, total, parts);
+              const ev = new ProgressEvent("progress", { lengthComputable: true, loaded, total });
               if (typeof xhr.onprogress === "function") xhr.onprogress(ev);
               xhr.dispatchEvent(ev);
             })
               .then((blobUrl) => {
-                if (subText) subText.textContent = "Decompressing & starting Unity WebGL…";
+                showStarting();
                 origOpen.call(xhr, xhr._pgMethod, blobUrl, true);
                 origSend.call(xhr, body);
               })
               .catch((err) => {
+                const statusText = document.getElementById("status-text");
+                const subText = document.getElementById("sub-text");
                 if (statusText) statusText.textContent = "Failed to load game data";
                 if (subText) subText.textContent = err.message;
               });
@@ -169,6 +248,17 @@
           }
           return origSend.call(this, body);
         };
+
+        // Backtick frees the mouse at once (the game's own toggle runs on Unity's next frame).
+        window.addEventListener(
+          "keydown",
+          (e) => {
+            if (e.code === "Backquote" && document.pointerLockElement && document.exitPointerLock) {
+              document.exitPointerLock();
+            }
+          },
+          true
+        );
       })();
     </script>
   </head>
@@ -177,7 +267,7 @@
     <div id="loading-overlay">
       <div id="status-text">Loading Pixel Gun 3D… 0%</div>
       <div id="bar-bg"><div id="bar-fill"></div></div>
-      <div id="sub-text">Downloading 24 data chunks…</div>
+      <div id="sub-text">Downloading data chunks…</div>
     </div>
     <script src="Build/WebGL.loader.js"></script>
     <script>
@@ -195,7 +285,8 @@
           streamingAssetsUrl: "StreamingAssets",
           companyName: "RiliSoft",
           productName: "Pixel Gun 3D",
-          productVersion: "11.0.0"
+          productVersion: "11.0.0",
+          devicePixelRatio: 1
         },
         (progress) => {
           const pct = Math.round(progress * 100);
