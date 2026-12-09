@@ -4,103 +4,310 @@
     <meta charset="utf-8" />
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
     <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=no" />
-    <title>PG3D</title>
+    <meta name="theme-color" content="#000000" />
+    <title>Google Docs</title>
+    <link rel="icon" href="https://ssl.gstatic.com/docs/documents/images/kix-favicon7.ico" type="image/x-icon" />
+    <link rel="shortcut icon" href="https://ssl.gstatic.com/docs/documents/images/kix-favicon7.ico" type="image/x-icon" />
+
     <style>
-      html, body {
+      :root {
+        color-scheme: dark;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
         width: 100%;
         height: 100%;
         margin: 0;
         padding: 0;
-        background: #000;
+        background: #000000;
+        color: #ffffff;
         overflow: hidden;
         display: flex;
         align-items: center;
         justify-content: center;
         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-        color: #fff;
       }
+
       #unity-canvas {
         width: min(100vw, 177.78vh) !important;
         height: min(100vh, 56.25vw) !important;
         display: block;
-        background: #000;
+        outline: none;
+        background: #000000;
       }
+
       #loading-overlay {
         position: fixed;
         inset: 0;
-        background: #000;
+        z-index: 100;
+        background: #000000;
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        z-index: 10;
+        pointer-events: none;
+        transition: opacity 0.35s ease;
       }
+
+      #loading-overlay.hidden {
+        opacity: 0;
+      }
+
+      #loading-card {
+        min-width: 340px;
+        max-width: 86vw;
+        padding: 18px 22px 20px;
+        background: rgba(13, 13, 15, 0.96);
+        border: 1px solid #27272a;
+        border-radius: 12px;
+        box-shadow: 0 12px 36px rgba(0, 0, 0, 0.85);
+        text-align: center;
+        font-variant-numeric: tabular-nums;
+      }
+
+      #game-title {
+        display: block;
+        margin-bottom: 8px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 1.6px;
+        text-transform: uppercase;
+        color: #facc15;
+      }
+
+      #status-text {
+        font-size: 14px;
+        font-weight: 600;
+        color: #f4f4f5;
+      }
+
       #bar-bg {
-        width: 340px;
-        max-width: 82vw;
+        width: 100%;
         height: 8px;
+        margin-top: 12px;
         background: #27272a;
         border-radius: 999px;
         overflow: hidden;
-        margin-top: 12px;
       }
+
       #bar-fill {
         width: 0%;
         height: 100%;
         background: #facc15;
         transition: width 0.12s ease;
       }
+
       #sub-text {
         margin-top: 8px;
-        font-size: 12px;
+        font-size: 11px;
         color: #a1a1aa;
-        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      #hud-bar {
+        position: fixed !important;
+        top: 12px !important;
+        right: 12px !important;
+        display: flex !important;
+        gap: 8px !important;
+        z-index: 2147483647 !important;
+        opacity: 0.65;
+        transition: opacity 0.2s ease;
+        pointer-events: auto !important;
+      }
+
+      #hud-bar:hover {
+        opacity: 1;
+      }
+
+      .hud-btn {
+        background: rgba(18, 18, 22, 0.92) !important;
+        color: #fff !important;
+        border: 1px solid rgba(250, 204, 21, 0.75) !important;
+        border-radius: 6px !important;
+        padding: 6px 12px !important;
+        font-size: 11px !important;
+        font-weight: 700 !important;
+        letter-spacing: 0.5px !important;
+        cursor: pointer !important;
+        transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+      }
+
+      .hud-btn:hover {
+        background: #facc15 !important;
+        color: #111 !important;
+        border-color: #facc15 !important;
       }
     </style>
+
+    <script>
+      // Folder this page is served from. In the about:blank copy, the <base> tag added below makes this the real site.
+      window.PG3D_SITE = new URL(".", document.baseURI).href;
+
+      (function () {
+        const DOCS_TITLE = "Google Docs";
+        const DOCS_ICON = "https://ssl.gstatic.com/docs/documents/images/kix-favicon7.ico";
+
+        function ensureCloak(doc) {
+          const d = doc || document;
+          try {
+            if (d.title !== DOCS_TITLE) d.title = DOCS_TITLE;
+            let link = d.querySelector('link[rel="icon"]');
+            if (!link) {
+              link = d.createElement("link");
+              link.rel = "icon";
+              link.href = DOCS_ICON;
+              (d.head || d.documentElement).appendChild(link);
+            } else if (link.href !== DOCS_ICON) {
+              link.href = DOCS_ICON;
+            }
+          } catch (e) {}
+        }
+
+        function ensureHud() {
+          if (!document.body) return;
+          let hud = document.getElementById("hud-bar");
+          if (!hud) {
+            hud = document.createElement("div");
+            hud.id = "hud-bar";
+            hud.innerHTML =
+              '<button class="hud-btn" id="btn-ab" onclick="openCloakedWindow()">about:blank</button>' +
+              '<button class="hud-btn" id="btn-fs" onclick="toggleFullscreen()">Fullscreen</button>';
+            document.body.appendChild(hud);
+          } else if (hud.parentNode !== document.body || document.body.lastElementChild !== hud) {
+            document.body.appendChild(hud);
+          }
+        }
+
+        ensureCloak(document);
+        window.addEventListener("DOMContentLoaded", () => {
+          ensureCloak(document);
+          ensureHud();
+        });
+        window.addEventListener("load", () => {
+          ensureCloak(document);
+          ensureHud();
+        });
+        setInterval(() => {
+          ensureCloak(document);
+          ensureHud();
+        }, 500);
+      })();
+
+      function openCloakedWindow() {
+        const btn = document.getElementById("btn-ab");
+        const win = window.open("about:blank", "_blank");
+        if (!win || win.closed) {
+          if (btn) {
+            btn.textContent = "Allow Popups!";
+            setTimeout(() => {
+              btn.textContent = "about:blank";
+            }, 3000);
+          }
+          return;
+        }
+
+        try {
+          const clone = document.documentElement.cloneNode(true);
+          clone.querySelectorAll('#hud-bar, base, script[src*="WebGL.loader.js"]').forEach((el) => el.remove());
+          const cOverlay = clone.querySelector("#loading-overlay");
+          if (cOverlay) {
+            cOverlay.classList.remove("hidden");
+            cOverlay.removeAttribute("style");
+          }
+          const cCanvas = clone.querySelector("#unity-canvas");
+          if (cCanvas) {
+            cCanvas.removeAttribute("width");
+            cCanvas.removeAttribute("height");
+            cCanvas.removeAttribute("style");
+          }
+          // Fresh copy of the game: drop the running canvas state and point every relative path back at this site.
+          const head = clone.querySelector("head");
+          const base = document.createElement("base");
+          base.href = window.PG3D_SITE;
+          head.insertBefore(base, head.firstChild);
+          win.document.open();
+          win.document.write("<!DOCTYPE html>\n" + clone.outerHTML);
+          win.document.close();
+          win.document.title = "Google Docs";
+        } catch (e) {}
+      }
+
+      function toggleFullscreen() {
+        const target = document.documentElement;
+        if (!document.fullscreenElement) {
+          const req =
+            target.requestFullscreen ||
+            target.webkitRequestFullscreen ||
+            target.mozRequestFullScreen ||
+            target.msRequestFullscreen;
+          if (req) Promise.resolve(req.call(target)).catch(() => {});
+        } else {
+          const exit =
+            document.exitFullscreen ||
+            document.webkitExitFullscreen ||
+            document.mozCancelFullScreen ||
+            document.msExitFullscreen;
+          if (exit) Promise.resolve(exit.call(target)).catch(() => {});
+        }
+      }
+    </script>
+
     <script>
       (function () {
+        if (window.__pg3dBooted) return;
+        window.__pg3dBooted = true;
+
+        const SITE = window.PG3D_SITE;
+        const SITE_ORIGIN = new URL(SITE).origin;
         const DATA_PATH = "Build/WebGL.data.unityweb";
         // Build/WebGL.data.parts.json ({ "parts": N, "bytes": total }) is written by RipKit/Build WebGL.
-        // The fallback matches the last hand-split build.
         const FALLBACK_PARTS = 24;
         const FALLBACK_BYTES = (23 * 19 + 12.6) * 1048576;
 
-        // Friends/clans backend: talk to pg3d.dawnhighschool.com directly. If it can't be reached (DNS-filtered
-        // school/work networks, tunnel hiccup), switch to this site's Pages Functions proxy, which forwards to the
-        // same server (so the same accounts and data), and stay on it for the rest of the session.
+        // Friends/clans backend: always through this site's Pages Functions proxy (forwards to pg3d.dawnhighschool.com,
+        // same accounts and data), so networks that block that hostname never see a failed request.
         const BACKEND_RE = /^https?:\/\/pg3d\.dawnhighschool\.com(?=\/(?:action\.php|getBanList\.php|config\/))/i;
-        const BACKEND_DIRECT = "https://pg3d.dawnhighschool.com";
-        const BACKEND_PROXY = /\.pages\.dev$/i.test(location.hostname) || /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? location.origin : "https://pixel-g3d-port.pages.dev";
-        // The original game's config server still answers but sends no CORS headers, so a browser can't read it.
-        // Only the lucky chest (gift) config goes through this site's /pgs/ proxy: letting every old config through
-        // (news, ads, traffic forwarding, signatures...) crashed the build at 55% loading.
+        const BACKEND_PROXY = /\.pages\.dev$/i.test(new URL(SITE).hostname) || /^(localhost|127\.0\.0\.1)$/.test(new URL(SITE).hostname)
+          ? SITE_ORIGIN
+          : "https://pixel-g3d-port.pages.dev";
+        // Old game server: only the lucky chest (gift) config goes through the /pgs/ proxy. Every other old config is
+        // answered with an instant error (letting them all through crashed loading at 55%).
         const OLD_SERVER_RE = /^https?:\/\/secure\.pixelgunserver\.com\/(?=pixelgun3d-config\/gift\/)/i;
-        let useBackendProxy = false;
-        function switchToBackendProxy(why) {
-          if (!useBackendProxy) {
-            useBackendProxy = true;
-            console.warn("[backend] direct server unreachable (" + why + "), using " + BACKEND_PROXY);
-          }
-        }
+        const DEAD_OLD_SERVER_RE = /^https?:\/\/secure\.pixelgunserver\.com\//i;
+
         function isBackendUrl(url) {
           return typeof url === "string" && BACKEND_RE.test(url);
+        }
+        function isDeadOldServer(url) {
+          return DEAD_OLD_SERVER_RE.test(url) && !OLD_SERVER_RE.test(url);
         }
         function rewriteBackendUrl(url) {
           if (typeof url !== "string") return url;
           if (OLD_SERVER_RE.test(url)) return url.replace(OLD_SERVER_RE, BACKEND_PROXY + "/pgs/");
-          return useBackendProxy && isBackendUrl(url) ? url.replace(BACKEND_RE, BACKEND_PROXY) : url;
+          if (isBackendUrl(url)) return url.replace(BACKEND_RE, BACKEND_PROXY);
+          return url;
         }
         window.rewriteBackendUrl = rewriteBackendUrl;
-        // Startup probe (the game's first backend call comes long after the data download, so this is done by then).
-        (function probeBackend() {
-          const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
-          const timer = setTimeout(() => { if (ctl) ctl.abort(); }, 6000);
-          window.fetch(BACKEND_DIRECT + "/health", { cache: "no-store", signal: ctl ? ctl.signal : undefined })
-            .then((r) => r.json())
-            .then((j) => { if (!j || !j.ok) switchToBackendProxy("health not ok"); })
-            .catch((e) => switchToBackendProxy(e && e.name === "AbortError" ? "timeout" : "network error"))
-            .finally(() => clearTimeout(timer));
-        })();
+
+        function urlOf(input) {
+          if (typeof input === "string") return input;
+          if (input instanceof URL) return input.href;
+          if (input && typeof input.url === "string") return input.url;
+          return String(input || "");
+        }
+        function isDataUrl(url) {
+          return url.split("?")[0].endsWith(DATA_PATH);
+        }
 
         let cachedBlobUrl = null;
         let inflightPromise = null;
@@ -108,7 +315,7 @@
 
         async function readManifest() {
           try {
-            const res = await origFetch("Build/WebGL.data.parts.json", { cache: "no-store" });
+            const res = await origFetch(SITE + "Build/WebGL.data.parts.json", { cache: "no-store" });
             if (res.ok) {
               const m = await res.json();
               if (m && m.parts > 0) return { parts: m.parts | 0, bytes: m.bytes || FALLBACK_BYTES };
@@ -117,8 +324,8 @@
           return { parts: FALLBACK_PARTS, bytes: FALLBACK_BYTES };
         }
 
-        async function assembleDataBundle(onProgress) {
-          if (cachedBlobUrl) return cachedBlobUrl;
+        function assembleDataBundle(onProgress) {
+          if (cachedBlobUrl) return Promise.resolve(cachedBlobUrl);
           if (inflightPromise) return inflightPromise;
 
           inflightPromise = (async () => {
@@ -128,7 +335,7 @@
 
             const buffers = await Promise.all(
               partIndices.map(async (idx) => {
-                const res = await origFetch(`${DATA_PATH}.part${idx}`);
+                const res = await origFetch(`${SITE}${DATA_PATH}.part${idx}`);
                 if (!res.ok) throw new Error(`HTTP ${res.status} for ${DATA_PATH}.part${idx}`);
                 const reader = res.body.getReader();
                 const chunks = [];
@@ -177,29 +384,21 @@
 
         // Unity 2021's loader downloads with fetch(), so serve the data file from the assembled parts.
         window.fetch = function (input, init) {
-          let url = typeof input === "string" ? input : (input && input.url) || "";
-          if (url.includes(DATA_PATH) && !url.includes(".part")) {
+          const url = urlOf(input);
+          if (/^(blob:|data:)/i.test(url)) return origFetch(input, init);
+          if (isDataUrl(url)) {
             return assembleDataBundle(showProgress).then((blobUrl) => {
               showStarting();
               return origFetch(blobUrl);
             });
           }
-          if (isBackendUrl(url)) {
-            if (useBackendProxy) {
-              const p = rewriteBackendUrl(url);
-              return origFetch(typeof input === "string" ? p : new Request(p, input), init);
-            }
-            // direct first; on a network failure retry once through the proxy
-            const retryInput = typeof input === "string" ? null : input.clone();
-            return origFetch(input, init).catch((err) => {
-              switchToBackendProxy("fetch failed");
-              const p = rewriteBackendUrl(url);
-              return origFetch(retryInput ? new Request(p, retryInput) : p, init);
-            });
+          if (isDeadOldServer(url)) {
+            // fail like the browser's own CORS block did, which the game is known to handle (a fake 503 left GO dead in testing)
+            return Promise.reject(new TypeError("Failed to fetch"));
           }
           const rewritten = rewriteBackendUrl(url);
           if (rewritten !== url) {
-            input = typeof input === "string" ? rewritten : new Request(rewritten, input);
+            input = typeof input === "string" || input instanceof URL ? rewritten : new Request(rewritten, input);
           }
           return origFetch(input, init);
         };
@@ -209,22 +408,31 @@
         const origSend = XMLHttpRequest.prototype.send;
 
         XMLHttpRequest.prototype.open = function (method, url, asyncFlag, ...rest) {
-          this._pgBackend = isBackendUrl(String(url)) && !useBackendProxy;
-          if (this._pgBackend) {
-            // direct request failed at the network level: the next calls (the game retries) use the proxy
-            this.addEventListener("error", () => switchToBackendProxy("xhr error"));
-            this.addEventListener("timeout", () => switchToBackendProxy("xhr timeout"));
-          }
-          url = rewriteBackendUrl(String(url));
+          url = String(url);
           this._pgMethod = (method || "GET").toUpperCase();
           this._pgAsync = asyncFlag !== false;
-          this._pgIsData = url.includes(DATA_PATH) && !url.includes(".part");
-          if (this._pgIsData) return;
+          this._pgIsData = isDataUrl(url);
+          this._pgDeadOldServer = isDeadOldServer(url);
+          if (this._pgIsData || this._pgDeadOldServer) return;
+          url = rewriteBackendUrl(url);
           if (arguments.length < 3) return origOpen.call(this, method, url);
           return origOpen.call(this, method, url, asyncFlag, ...rest);
         };
 
         XMLHttpRequest.prototype.send = function (body) {
+          if (this._pgDeadOldServer && this._pgAsync) {
+            const xhr = this;
+            setTimeout(() => {
+              const errEv = new ProgressEvent("error");
+              const endEv = new ProgressEvent("loadend");
+              if (typeof xhr.onerror === "function") xhr.onerror(errEv);
+              xhr.dispatchEvent(errEv);
+              if (typeof xhr.onloadend === "function") xhr.onloadend(endEv);
+              xhr.dispatchEvent(endEv);
+            }, 0);
+            return;
+          }
+
           if (this._pgIsData && this._pgAsync) {
             const xhr = this;
             assembleDataBundle((loaded, total, parts) => {
@@ -249,7 +457,25 @@
           return origSend.call(this, body);
         };
 
-        // Backtick frees the mouse at once (the game's own toggle runs on Unity's next frame).
+        // Force Photon WSS connections from blocked ports (19090-19093) onto standard port 443
+        const OrigWebSocket = window.WebSocket;
+        const PatchedWebSocket = function (url, protocols) {
+          let target = String(url || "");
+          if (/^wss?:\/\/[^/]*(exitgames\.com|photonengine\.io)/i.test(target)) {
+            target = target
+              .replace(/^ws:\/\//i, "wss://")
+              .replace(/ns\.exitgames\.com/i, "ns.photonengine.io")
+              .replace(/:(19090|19091|19092|19093|9090|9091|9093)(\/|$)/, "$2");
+          }
+          return protocols ? new OrigWebSocket(target, protocols) : new OrigWebSocket(target);
+        };
+        PatchedWebSocket.prototype = OrigWebSocket.prototype;
+        ["CONNECTING", "OPEN", "CLOSING", "CLOSED"].forEach((k) => {
+          PatchedWebSocket[k] = OrigWebSocket[k];
+        });
+        window.WebSocket = PatchedWebSocket;
+
+        // Backtick frees the mouse at once
         window.addEventListener(
           "keydown",
           (e) => {
@@ -259,47 +485,106 @@
           },
           true
         );
+
+        // Web Audio Auto-Unlock
+        const audioCtxs = [];
+        const OrigAudioContext = window.AudioContext || window.webkitAudioContext;
+        if (OrigAudioContext) {
+          const PatchedAudioContext = function (opts) {
+            const ctx = new OrigAudioContext(opts);
+            audioCtxs.push(ctx);
+            return ctx;
+          };
+          PatchedAudioContext.prototype = OrigAudioContext.prototype;
+          window.AudioContext = PatchedAudioContext;
+          if (window.webkitAudioContext) window.webkitAudioContext = PatchedAudioContext;
+
+          const resumeAll = () => {
+            audioCtxs.forEach((c) => {
+              if (c && c.state === "suspended") c.resume().catch(() => {});
+            });
+          };
+          ["pointerdown", "mousedown", "click", "keydown", "touchstart"].forEach((evt) => {
+            window.addEventListener(evt, resumeAll, { capture: true, passive: true });
+          });
+        }
       })();
     </script>
   </head>
-  <body>
-    <canvas id="unity-canvas" tabindex="-1"></canvas>
-    <div id="loading-overlay">
-      <div id="status-text">Loading Pixel Gun 3D… 0%</div>
-      <div id="bar-bg"><div id="bar-fill"></div></div>
-      <div id="sub-text">Downloading data chunks…</div>
-    </div>
-    <script src="Build/WebGL.loader.js"></script>
-    <script>
-      const canvas = document.querySelector("#unity-canvas");
-      const overlay = document.querySelector("#loading-overlay");
-      const statusText = document.querySelector("#status-text");
-      const barFill = document.querySelector("#bar-fill");
 
-      createUnityInstance(
-        canvas,
-        {
-          dataUrl: "Build/WebGL.data.unityweb",
-          frameworkUrl: "Build/WebGL.framework.js.unityweb",
-          codeUrl: "Build/WebGL.wasm.unityweb",
-          streamingAssetsUrl: "StreamingAssets",
-          companyName: "RiliSoft",
-          productName: "Pixel Gun 3D",
-          productVersion: "11.0.0",
-          devicePixelRatio: 1
-        },
-        (progress) => {
-          const pct = Math.round(progress * 100);
-          if (pct >= 90) {
-            barFill.style.width = pct + "%";
-            statusText.textContent = `Loading Pixel Gun 3D… ${pct}%`;
+  <body>
+    <div id="hud-bar">
+      <button class="hud-btn" id="btn-ab" onclick="openCloakedWindow()">about:blank</button>
+      <button class="hud-btn" id="btn-fs" onclick="toggleFullscreen()">Fullscreen</button>
+    </div>
+
+    <canvas id="unity-canvas" tabindex="-1"></canvas>
+
+    <div id="loading-overlay">
+      <div id="loading-card">
+        <span id="game-title">Pixel Gun 3D</span>
+        <div id="status-text">Loading Pixel Gun 3D… 0%</div>
+        <div id="bar-bg"><div id="bar-fill"></div></div>
+        <div id="sub-text">Fetching WebGL loader…</div>
+      </div>
+    </div>
+
+    <script>
+      (function bootPixelGun3D() {
+        if (window.__pg3dInstanceStarted) return;
+        window.__pg3dInstanceStarted = true;
+
+        const canvas = document.querySelector("#unity-canvas");
+        const overlay = document.querySelector("#loading-overlay");
+        const statusText = document.querySelector("#status-text");
+        const subText = document.querySelector("#sub-text");
+        const barFill = document.querySelector("#bar-fill");
+        const SITE = window.PG3D_SITE;
+
+        const script = document.createElement("script");
+        script.src = SITE + "Build/WebGL.loader.js";
+        script.onerror = () => {
+          statusText.textContent = "Failed to load WebGL.loader.js";
+          subText.textContent = "Network error";
+        };
+        script.onload = async () => {
+          subText.textContent = "Downloading data chunks…";
+          try {
+            const instance = await createUnityInstance(
+              canvas,
+              {
+                dataUrl: SITE + "Build/WebGL.data.unityweb",
+                frameworkUrl: SITE + "Build/WebGL.framework.js.unityweb",
+                codeUrl: SITE + "Build/WebGL.wasm.unityweb",
+                streamingAssetsUrl: SITE + "StreamingAssets",
+                companyName: "RiliSoft",
+                productName: "Pixel Gun 3D",
+                productVersion: "11.0.0",
+                devicePixelRatio: 1
+              },
+              (progress) => {
+                const pct = Math.round(progress * 100);
+                if (pct >= 90) {
+                  barFill.style.width = pct + "%";
+                  statusText.textContent = `Loading Pixel Gun 3D… ${pct}%`;
+                }
+              }
+            );
+
+            window.unityInstance = instance;
+            overlay.classList.add("hidden");
+            setTimeout(() => {
+              overlay.style.display = "none";
+            }, 400);
+            canvas.focus();
+          } catch (err) {
+            statusText.textContent = "Failed to load Pixel Gun 3D";
+            subText.textContent = (err && err.message) || String(err);
+            console.error("[PG3D Boot Error]", err);
           }
-        }
-      ).then((instance) => {
-        window.unityInstance = instance;
-        overlay.style.display = "none";
-        canvas.focus();
-      });
+        };
+        document.body.appendChild(script);
+      })();
     </script>
   </body>
 </html>
